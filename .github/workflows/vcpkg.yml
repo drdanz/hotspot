@@ -14,6 +14,7 @@ jobs:
 
     env:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-binary-cache
+      QT_VERSION: '6.12.1'
 
     steps:
     - name: Checkout
@@ -41,16 +42,37 @@ jobs:
     - name: Install Qt
       uses: jurplel/install-qt-action@v4
       with:
-        version: '6.8.3'
+        version: ${{ env.QT_VERSION }}
         cache: true
+
+    - name: Create overlay ports for the installed Qt
+      run: |
+        overlay="$RUNNER_TEMP/qt-overlay"
+        qt_data=$("$QT_ROOT_DIR/bin/qmake" -query QT_INSTALL_DATA)
+        test -d "$qt_data/wayland/protocols"
+        for port in qtbase qtsvg qttools qtwayland; do
+          mkdir -p "$overlay/$port"
+          # The features of the upstream port, so that the dependencies on them are satisfied
+          jq --arg version "$QT_VERSION" \
+            '{name, version: $version, description: "Qt installed in the system, not built by vcpkg",
+              features: ((.features // {}) | map_values({description}))}' \
+            "3rdparty/vcpkg/ports/$port/vcpkg.json" > "$overlay/$port/vcpkg.json"
+          {
+            echo 'set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)'
+            echo 'file(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/copyright" "Qt installed in the system\n")'
+          } > "$overlay/$port/portfile.cmake"
+        done
+        echo "file(INSTALL \"$qt_data/wayland/protocols\" DESTINATION \"\${CURRENT_PACKAGES_DIR}/share/qt6/wayland\")" \
+          >> "$overlay/qtwayland/portfile.cmake"
+        echo "VCPKG_OVERLAY_PORTS=$overlay" >> "$GITHUB_ENV"
 
     - name: Restore vcpkg binary cache
       uses: actions/cache@v5
       with:
         path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-        key: vcpkg-${{ matrix.preset }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**', 'vcpkg-triplets/**') }}
+        key: vcpkg-${{ matrix.preset }}-qt${{ env.QT_VERSION }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-triplets/**') }}
         restore-keys: |
-          vcpkg-${{ matrix.preset }}-
+          vcpkg-${{ matrix.preset }}-qt${{ env.QT_VERSION }}-
 
     - name: Create binary cache directory
       run: mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
